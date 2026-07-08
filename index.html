@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ศึกชิงแชมป์ความเป็นดอก - Educational Hand Tracking Game</title>
+    
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Chonburi&family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <!-- HTML2Canvas for Downloading Summary -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Prompt', 'sans-serif'],
+                        display: ['Chonburi', 'cursive'],
+                    },
+                    colors: {
+                        brand: {
+                            pink: '#FF6B9E',
+                            green: '#4CAF50',
+                            yellow: '#FFC107',
+                            blue: '#2196F3',
+                            purple: '#9C27B0'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #f3f4f6;
+        }
+
+        /* Video Background */
+        #webcam-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            transform: scaleX(-1); /* Mirror effect */
+        }
+
+        #output_canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+            transform: scaleX(-1);
+        }
+
+        /* Game UI Overlay */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none; /* Let clicks pass through if needed */
+        }
+        
+        .interactive-btn {
+            pointer-events: auto;
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.85);
+            backdrop-filter: blur(10px);
+            border-radius: 1.5rem;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            border: 2px solid rgba(255,255,255,0.5);
+        }
+
+        /* Safe Zone */
+        #safe-zone {
+            position: absolute;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 60%;
+            height: 20%;
+            background: rgba(76, 175, 80, 0.2);
+            border-top-left-radius: 50px;
+            border-top-right-radius: 50px;
+            border: 3px dashed #4CAF50;
+            border-bottom: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 5;
+            transition: all 0.3s ease;
+        }
+        #safe-zone.active {
+            background: rgba(76, 175, 80, 0.5);
+            border-style: solid;
+        }
+
+        /* Animations */
+        @keyframes pulse-ring {
+            0% { transform: scale(1); opacity: 1; }
+            100% { transform: scale(1.5); opacity: 0; }
+        }
+        .loading-gesture {
+            position: absolute;
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            border: 5px solid #FFC107;
+            border-top-color: transparent;
+            animation: spin 1s linear infinite;
+            z-index: 20;
+            display: none;
+        }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        @keyframes pop {
+            0% { transform: scale(0.9); opacity: 0; }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .pop-anim { animation: pop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+
+        /* Choice Cards */
+        .choice-card {
+            transition: all 0.2s;
+        }
+        .choice-card.selected {
+            transform: scale(1.05);
+            border-color: #FFC107;
+            box-shadow: 0 0 20px rgba(255, 193, 7, 0.5);
+        }
+        .choice-card.correct {
+            background-color: #dcfce7;
+            border-color: #22c55e;
+        }
+        .choice-card.wrong {
+            background-color: #fee2e2;
+            border-color: #ef4444;
+        }
+    </style>
+</head>
+<body class="text-gray-800">
+
+    <!-- Config Driven Data -->
+    <script>
+        const GAME_CONFIG = {
+            subject: "ชีววิทยา",
+            level: "ระดับชั้น ม.4",
+            title: "ศึกชิงแชมป์ความเป็นดอก",
+            topic: "วัฏจักรชีวิตแบบสลับ และ การสืบพันธุ์แบบอาศัยเพศของพืชดอก",
+            totalQuestionsPlay: 10, // จำนวนข้อที่จะเล่นในแต่ละรอบ
+            questionsPool: [
+                {
+                    question: "วัฏจักรชีวิตของพืชดอกเป็นวัฏจักรชีวิตแบบใด?",
+                    choices: ["แบบสลับ (Alternation of generation)", "แบบวงกลม (Circular life cycle)", "แบบทางเดียว (Linear cycle)", "แบบไม่มีเพศ (Asexual cycle)"],
+                    correct: 0,
+                    image: null
+                },
+                {
+                    question: "ระยะใดของพืชที่มีหน้าที่สร้างสปอร์ (Spore)?",
+                    choices: ["แกมีโทไฟต์ (Gametophyte)", "สปอโรไฟต์ (Sporophyte)", "ไซโกต (Zygote)", "เอ็มบริโอ (Embryo)"],
+                    correct: 1,
+                    image: null
+                },
+                {
+                    question: "เซลล์ในระยะสปอโรไฟต์มีจำนวนโครโมโซมเท่าใด?",
+                    choices: ["1 ชุด (n)", "2 ชุด (2n)", "3 ชุด (3n)", "4 ชุด (4n)"],
+                    correct: 1,
+                    image: null
+                },
+                {
+                    question: "เรณู (Pollen) ถือเป็นโครงสร้างใดของพืชดอก?",
+                    choices: ["แกมีโทไฟต์เพศเมีย", "สปอโรไฟต์เพศเมีย", "แกมีโทไฟต์เพศผู้", "สปอโรไฟต์เพศผู้"],
+                    correct: 2,
+                    image: null
+                },
+                {
+                    question: "ส่วนประกอบใดของดอกทำหน้าที่ดึงดูดแมลงให้มาช่วยถ่ายเรณู?",
+                    choices: ["กลีบเลี้ยง (Sepal)", "ฐานรองดอก (Receptacle)", "ก้านชูเกสร", "กลีบดอก (Petal)"],
+                    correct: 3,
+                    image: null
+                },
+                {
+                    question: "ไมโครสปอร์มาเทอร์เซลล์ 1 เซลล์ แบ่งเซลล์แบบไมโอซิส จะได้ไมโครสปอร์กี่เซลล์?",
+                    choices: ["1 เซลล์", "2 เซลล์", "4 เซลล์", "8 เซลล์"],
+                    correct: 2,
+                    image: null
+                },
+                {
+                    question: "สเปิร์มเซลล์ (Sperm cell) ของพืชดอกเกิดจากการแบ่งเซลล์ของเซลล์ใด?",
+                    choices: ["ทิวบ์เซลล์ (Tube cell)", "เจเนอเรทิฟเซลล์ (Generative cell)", "เมกะสปอร์ (Megaspore)", "ซินเนอร์จิด (Synergid)"],
+                    correct: 1,
+                    image: null
+                },
+                {
+                    question: "ถุงเอ็มบริโอ (Embryo sac) ที่เจริญเต็มที่มีกี่นิวเคลียส?",
+                    choices: ["4 นิวเคลียส", "6 นิวเคลียส", "8 นิวเคลียส", "10 นิวเคลียส"],
+                    correct: 2,
+                    image: null
+                },
+                {
+                    question: "เซลล์ใดในถุงเอ็มบริโอที่ทำหน้าที่เป็นเซลล์สืบพันธุ์เพศเมีย?",
+                    choices: ["แอนติโพแดล (Antipodal)", "เซลล์ไข่ (Egg cell)", "เซนทรัลเซลล์ (Central cell)", "ซินเนอร์จิด (Synergid)"],
+                    correct: 1,
+                    image: null
+                },
+                {
+                    question: "โครงสร้างที่ประกอบด้วย 2 นิวเคลียสอยู่ตรงกลางถุงเอ็มบริโอเรียกว่าอะไร?",
+                    choices: ["โพลาร์นิวคลีไอ", "ซินเนอร์จิด", "ไมโครไพล์", "แอนติโพแดล"],
+                    correct: 0,
+                    image: null
+                },
+                {
+                    question: "เนื้อเยื่อชั้นนอกของออวุลเรียกว่าอะไร?",
+                    choices: ["นิวเซลลัส (Nucellus)", "ผนังออวุล (Integument)", "ไมโครไพล์ (Micropyle)", "ก้านออวุล (Funiculus)"],
+                    correct: 1,
+                    image: null
+                },
+                {
+                    question: "ดอกของพืชชนิดใดมีการสร้างไมโครสปอร์และเมกะสปอร์ในดอกเดียวกัน?",
+                    choices: ["ข้าวโพด", "ชบา", "ตาล", "สละ"],
+                    correct: 1,
+                    image: null
+                }
+            ]
+        };
+
+        // Audio Synthesizer (No external sound files needed)
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playSound(type) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            osc.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            if (type === 'correct') {
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+                osc.frequency.setValueAtTime(659.25, audioCtx.currentTime + 0.1); // E5
+                osc.frequency.setValueAtTime(783.99, audioCtx.currentTime + 0.2); // G5
+                gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.5);
+            } else if (type === 'wrong') {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(300, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(150, audioCtx.currentTime + 0.3);
+                gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.3);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.3);
+            } else if (type === 'tick') {
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+                gainNode.gain.setValueAtTime(0.05, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.1);
+            } else if (type === 'levelUp') {
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(440, audioCtx.currentTime); // A4
+                osc.frequency.setValueAtTime(554.37, audioCtx.currentTime + 0.15); // C#5
+                osc.frequency.setValueAtTime(659.25, audioCtx.currentTime + 0.3); // E5
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.45); // A5
+                gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 1);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 1);
+            }
+        }
+    </script>
+
+    <!-- Camera & Canvas -->
+    <video id="webcam-container" autoplay playsinline></video>
+    <canvas id="output_canvas"></canvas>
+    
+    <!-- Gesture Loading Indicator -->
+    <div id="gesture-loader" class="loading-gesture"></div>
+
+    <!-- UI Overlay -->
+    <div id="ui-layer" class="flex flex-col justify-between p-4 md:p-8">
+        
+        <!-- Screen 1: Start & Settings -->
+        <div id="screen-start" class="w-full h-full flex flex-col items-center justify-center pop-anim interactive-btn">
+            <div class="glass-panel p-8 md:p-12 text-center max-w-3xl w-full">
+                <h2 class="text-brand-pink font-bold text-xl mb-2" id="cfg-subject">วิชา...</h2>
+                <h1 class="font-display text-4xl md:text-6xl text-brand-purple mb-4" id="cfg-title">ชื่อเกม...</h1>
+                <p class="text-lg text-gray-700 mb-6" id="cfg-topic">เรื่อง...</p>
+                
+                <div class="bg-white rounded-xl p-6 mb-8 text-left shadow-inner">
+                    <h3 class="font-bold text-xl mb-4 text-center border-b pb-2"><i class="fas fa-cogs mr-2 text-brand-blue"></i>ตั้งค่าเกม</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-gray-700 text-sm font-bold mb-2">ระดับความยาก</label>
+                            <select id="setting-difficulty" class="shadow border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:ring-2 focus:ring-brand-pink">
+                                <option value="easy">Easy (ง่าย) - เวลาเยอะ, ตัวเลือก 2 ข้อ</option>
+                                <option value="medium" selected>Medium (ปานกลาง) - เวลา 20 วิ, ตัวเลือก 4 ข้อ</option>
+                                <option value="hard">Hard (ยาก) - เวลา 10 วิ, ได้คะแนนพิเศษ</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-gray-700 text-sm font-bold mb-2">รูปแบบเวลา</label>
+                            <select id="setting-timer" class="shadow border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:ring-2 focus:ring-brand-pink">
+                                <option value="countdown">นับถอยหลัง (Countdown)</option>
+                                <option value="stopwatch">จับเวลา (Stopwatch)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex flex-col items-center justify-center space-y-4">
+                    <button id="btn-init-camera" class="bg-brand-pink hover:bg-pink-600 text-white font-bold py-4 px-10 rounded-full text-xl shadow-lg transition transform hover:scale-105">
+                        <i class="fas fa-camera mr-2"></i> เปิดกล้องเพื่อเริ่มเล่น
+                    </button>
+                    <p class="text-sm text-gray-500 hidden" id="start-instruction">
+                        <i class="fas fa-hand-fist mr-1"></i> ชูกำปั้นค้างไว้ 2 วินาที เพื่อเริ่มเกม
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Screen 2: Game Play -->
+        <div id="screen-game" class="w-full h-full flex flex-col justify-between hidden">
+            <!-- HUD Top -->
+            <div class="flex justify-between items-start w-full gap-4">
+                <!-- User Stats -->
+                <div class="glass-panel p-4 flex gap-6 items-center">
+                    <div class="text-center">
+                        <div class="text-xs text-gray-500 font-bold uppercase">Level</div>
+                        <div class="text-2xl font-bold text-brand-purple" id="hud-level">1</div>
+                    </div>
+                    <div class="text-center">
+                        <div class="text-xs text-gray-500 font-bold uppercase">XP</div>
+                        <div class="text-xl font-bold text-brand-green" id="hud-xp">0</div>
+                    </div>
+                    <div class="text-center hidden md:block">
+                        <div class="text-xs text-gray-500 font-bold uppercase">Combo</div>
+                        <div class="text-xl font-bold text-brand-yellow" id="hud-combo">x1.0</div>
+                    </div>
+                </div>
+
+                <!-- Timer -->
+                <div class="glass-panel p-4 flex flex-col items-center min-w-[120px]">
+                    <div class="text-xs text-gray-500 font-bold uppercase" id="hud-timer-label">TIME</div>
+                    <div class="text-3xl font-display text-gray-800" id="hud-timer">00:00</div>
+                </div>
+
+                <!-- Controls -->
+                <div class="glass-panel p-4 flex items-center interactive-btn">
+                    <button id="btn-pause" class="bg-brand-blue hover:bg-blue-600 text-white p-3 rounded-full shadow transition" title="ปรึกษาเพื่อน (20 วิ)">
+                        <i class="fas fa-users"></i> 
+                    </button>
+                </div>
+            </div>
+
+            <!-- Question Area -->
+            <div class="flex-grow flex flex-col justify-center items-center mt-8 w-full max-w-5xl mx-auto">
+                <div class="glass-panel w-full p-6 md:p-10 mb-6 text-center pop-anim">
+                    <span class="bg-brand-pink text-white text-sm font-bold px-3 py-1 rounded-full absolute -top-3 -left-3" id="q-counter">ข้อ 1/10</span>
+                    <h2 class="text-2xl md:text-4xl font-bold text-gray-800 leading-tight" id="q-text">คำถามจะแสดงที่นี่?</h2>
+                </div>
+
+                <!-- Choices -->
+                <div class="grid grid-cols-2 gap-4 w-full" id="choices-container">
+                    <!-- Choices will be injected here -->
+                </div>
+            </div>
+
+            <!-- Safe Zone Overlay -->
+            <div id="safe-zone">
+                <div class="text-center text-green-800 font-bold opacity-70">
+                    <i class="fas fa-shield-alt text-2xl mb-1"></i><br>
+                    Safe Zone (พักมือที่นี่)
+                </div>
+            </div>
+            <div class="absolute bottom-4 left-4 glass-panel px-4 py-2 text-sm font-bold text-gray-600">
+                <i class="fas fa-hand-pointer mr-2"></i> ชู 1-4 นิ้วเพื่อตอบคำถาม
+            </div>
+        </div>
+
+        <!-- Screen 3: Pause/Consult -->
+        <div id="screen-pause" class="w-full h-full flex flex-col items-center justify-center hidden bg-black bg-opacity-60 absolute top-0 left-0 z-50">
+            <div class="glass-panel p-10 text-center pop-anim">
+                <h2 class="text-4xl font-display text-brand-blue mb-4"><i class="fas fa-users"></i> ช่วงเวลาปรึกษาเพื่อน</h2>
+                <p class="text-xl mb-6">ปรึกษากันให้เต็มที่! เวลากำลังเดิน...</p>
+                <div class="text-6xl font-bold text-brand-pink mb-8" id="pause-timer">20</div>
+                <button id="btn-resume" class="interactive-btn bg-brand-green hover:bg-green-600 text-white font-bold py-3 px-8 rounded-full text-xl shadow-lg transition">
+                    กลับสู่เกม
+                </button>
+            </div>
+        </div>
+
+        <!-- Screen 4: Summary -->
+        <div id="screen-summary" class="w-full h-full flex flex-col items-center justify-center hidden pop-anim z-50 interactive-btn overflow-y-auto absolute top-0 left-0 bg-gray-100">
+            <div class="bg-white p-8 md:p-12 rounded-3xl shadow-2xl max-w-4xl w-full my-8" id="summary-card">
+                <div class="text-center mb-8 border-b pb-6">
+                    <h1 class="font-display text-4xl text-brand-purple mb-2">สรุปผลการแข่งขัน</h1>
+                    <h2 class="text-xl text-gray-600" id="sum-title">ศึกชิงแชมป์ความเป็นดอก</h2>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
+                    <!-- Score Details -->
+                    <div class="bg-blue-50 rounded-2xl p-6">
+                        <h3 class="font-bold text-lg mb-4 text-brand-blue border-b border-blue-200 pb-2">สถิติของคุณ</h3>
+                        <ul class="space-y-3 text-lg">
+                            <li class="flex justify-between"><span>คะแนน (XP):</span> <strong id="sum-xp" class="text-brand-purple">0</strong></li>
+                            <li class="flex justify-between"><span>ความแม่นยำ:</span> <strong id="sum-accuracy" class="text-brand-green">0%</strong></li>
+                            <li class="flex justify-between"><span>ตอบถูก:</span> <strong class="text-green-600"><span id="sum-correct">0</span> ข้อ</strong></li>
+                            <li class="flex justify-between"><span>ตอบผิด:</span> <strong class="text-red-500"><span id="sum-wrong">0</span> ข้อ</strong></li>
+                            <li class="flex justify-between"><span>เวลาที่ใช้:</span> <strong id="sum-time" class="text-gray-700">00:00</strong></li>
+                        </ul>
+                    </div>
+
+                    <!-- Rewards -->
+                    <div class="bg-yellow-50 rounded-2xl p-6 flex flex-col items-center justify-center">
+                        <h3 class="font-bold text-lg mb-4 text-brand-yellow w-full border-b border-yellow-200 pb-2 text-left">รางวัลที่ได้รับ</h3>
+                        
+                        <div class="text-center mb-4">
+                            <div class="text-sm text-gray-500">ระดับที่ได้รับ</div>
+                            <div class="text-4xl font-display text-brand-pink" id="sum-level">Level 1</div>
+                        </div>
+
+                        <div class="flex gap-4" id="badges-container">
+                            <!-- Badges injected here -->
+                        </div>
+                    </div>
+                </div>
+
+                <div class="text-center">
+                    <p class="text-2xl font-bold text-brand-green mb-6" id="encouragement-msg">ยอดเยี่ยมมาก! พยายามต่อไปนะ</p>
+                    <div class="flex justify-center gap-4">
+                        <button id="btn-download" class="bg-brand-purple hover:bg-purple-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition">
+                            <i class="fas fa-download mr-2"></i> ดาวน์โหลดสรุปผล
+                        </button>
+                        <button onclick="location.reload()" class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-3 px-8 rounded-full shadow transition">
+                            <i class="fas fa-redo mr-2"></i> เล่นอีกครั้ง
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Main Game Logic script -->
+    <script>
+        // --- GAME STATE ---
+        let gameState = {
+            screen: 'START', // START, PLAYING, PAUSED, SUMMARY
+            difficulty: 'medium',
+            timerMode: 'countdown',
+            currentQuestionIdx: 0,
+            score: 0,
+            xp: 0,
+            combo: 0,
+            level: 1,
+            correctCount: 0,
+            wrongCount: 0,
+            startTime: null,
+            totalTimePlayed: 0, // in seconds
+            qTimer: 0, // seconds left for current question
+            gameInterval: null,
+            questions: []
+        };
+
+        let currentGesture = -1; // -1: none, 0: fist, 1-4: fingers
+        let gestureHoldTime = 0;
+        const GESTURE_REQUIRED_TIME = 1500; // ms required to hold a gesture
+        let lastFrameTime = Date.now();
+        let isCameraInitialized = false;
+
+        // --- DOM Elements ---
+        const videoElement = document.getElementById('webcam-container');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const gestureLoader = document.getElementById('gesture-loader');
+        
+        // --- UI Initialization ---
+        document.getElementById('cfg-subject').innerText = GAME_CONFIG.subject + " | " + GAME_CONFIG.level;
+        document.getElementById('cfg-title').innerText = GAME_CONFIG.title;
+        document.getElementById('cfg-topic').innerText = GAME_CONFIG.topic;
+
+        // --- Core Functions ---
+        
+        function switchScreen(screenId) {
+            ['screen-start', 'screen-game', 'screen-pause', 'screen-summary'].forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+            document.getElementById(screenId).classList.remove('hidden');
+        }
+
+        function shuffle(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
+
+        function initGame() {
+            gameState.difficulty = document.getElementById('setting-difficulty').value;
+            gameState.timerMode = document.getElementById('setting-timer').value;
+            
+            // Randomize and select questions
+            let pool = shuffle([...GAME_CONFIG.questionsPool]);
+            gameState.questions = pool.slice(0, GAME_CONFIG.totalQuestionsPlay);
+            
+            gameState.currentQuestionIdx = 0;
+            gameState.score = 0;
+            gameState.xp = 0;
+            gameState.combo = 0;
+            gameState.level = 1;
+            gameState.correctCount = 0;
+            gameState.wrongCount = 0;
+            gameState.totalTimePlayed = 0;
+            
+            updateHUD();
+            switchScreen('screen-game');
+            gameState.screen = 'PLAYING';
+            gameState.startTime = Date.now();
+            
+            loadQuestion();
+            startGameLoop();
+        }
+
+        function loadQuestion() {
+            const q = gameState.questions[gameState.currentQuestionIdx];
+            document.getElementById('q-counter').innerText = `ข้อ ${gameState.currentQuestionIdx + 1}/${gameState.questions.length}`;
+            document.getElementById('q-text').innerText = q.question;
+            
+            const container = document.getElementById('choices-container');
+            container.innerHTML = '';
+            
+            let choicesToShow = q.choices;
+            if (gameState.difficulty === 'easy') {
+                // Easy: Show correct answer and 1 random wrong answer
+                let indices = [q.correct];
+                let wrongIdx;
+                do { wrongIdx = Math.floor(Math.random() * 4); } while (wrongIdx === q.correct);
+                indices.push(wrongIdx);
+                indices = shuffle(indices);
+                
+                choicesToShow = indices.map(idx => ({ text: q.choices[idx], isCorrect: idx === q.correct, originalIdx: idx }));
+            } else {
+                choicesToShow = q.choices.map((text, idx) => ({ text, isCorrect: idx === q.correct, originalIdx: idx }));
+            }
+
+            choicesToShow.forEach((choice, index) => {
+                const fingerNum = index + 1; // 1, 2, 3, 4
+                container.innerHTML += `
+                    <div id="choice-${fingerNum}" class="choice-card glass-panel p-4 md:p-6 text-center border-4 border-transparent flex flex-col justify-center items-center gap-2">
+                        <div class="bg-gray-800 text-white w-10 h-10 rounded-full flex items-center justify-center font-bold text-xl shadow">
+                            ${fingerNum}
+                        </div>
+                        <div class="text-lg md:text-xl font-medium text-gray-800">${choice.text}</div>
+                    </div>
+                `;
+            });
+
+            // Set Time based on difficulty
+            if (gameState.timerMode === 'countdown') {
+                if (gameState.difficulty === 'easy') gameState.qTimer = 30;
+                else if (gameState.difficulty === 'medium') gameState.qTimer = 20;
+                else gameState.qTimer = 10;
+                document.getElementById('hud-timer-label').innerText = "COUNTDOWN";
+            } else {
+                document.getElementById('hud-timer-label').innerText = "STOPWATCH";
+            }
+        }
+
+        function startGameLoop() {
+            if (gameState.gameInterval) clearInterval(gameState.gameInterval);
+            gameState.gameInterval = setInterval(() => {
+                if (gameState.screen !== 'PLAYING') return;
+
+                // Handle total time
+                gameState.totalTimePlayed++;
+                
+                // Handle Question Timer
+                if (gameState.timerMode === 'countdown') {
+                    gameState.qTimer--;
+                    updateTimerUI(gameState.qTimer);
+                    if (gameState.qTimer <= 0) {
+                        playSound('wrong');
+                        handleAnswerTimeout();
+                    } else if (gameState.qTimer <= 3) {
+                        playSound('tick'); // Warning sound
+                        document.getElementById('hud-timer').classList.add('text-red-500');
+                    } else {
+                        document.getElementById('hud-timer').classList.remove('text-red-500');
+                    }
+                } else {
+                    updateTimerUI(gameState.totalTimePlayed); // Just show stopwatch
+                }
+            }, 1000);
+        }
+
+        function updateTimerUI(seconds) {
+            const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+            const s = (seconds % 60).toString().padStart(2, '0');
+            document.getElementById('hud-timer').innerText = `${m}:${s}`;
+        }
+
+        function updateHUD() {
+            document.getElementById('hud-level').innerText = gameState.level;
+            document.getElementById('hud-xp').innerText = gameState.xp;
+            let comboMulti = 1.0 + (gameState.combo * 0.1);
+            document.getElementById('hud-combo').innerText = `x${comboMulti.toFixed(1)}`;
+        }
+
+        function handleAnswer(selectedFingerIndex) {
+            // selectedFingerIndex is 1, 2, 3, or 4
+            if (gameState.screen !== 'PLAYING') return;
+            
+            const q = gameState.questions[gameState.currentQuestionIdx];
+            const choicesDivs = document.querySelectorAll('.choice-card');
+            
+            // Check if finger choice is valid for current difficulty
+            if (selectedFingerIndex > choicesDivs.length) return; // Out of bounds for easy mode
+
+            gameState.screen = 'CHECKING'; // Prevent multiple triggers
+            const selectedCard = document.getElementById(`choice-${selectedFingerIndex}`);
+            selectedCard.classList.add('selected');
+
+            // Find correct element index based on text (since easy mode shuffles)
+            let isCorrect = false;
+            let correctUIIndex = 1;
+            
+            if (gameState.difficulty === 'easy') {
+                 // The choice array is modified in easy mode
+                 const choiceText = selectedCard.querySelector('.text-lg').innerText;
+                 if (choiceText === q.choices[q.correct]) isCorrect = true;
+                 
+                 // find correct UI index for highlighting
+                 choicesDivs.forEach((div, i) => {
+                     if (div.querySelector('.text-lg').innerText === q.choices[q.correct]) correctUIIndex = i+1;
+                 });
+            } else {
+                if (selectedFingerIndex - 1 === q.correct) isCorrect = true;
+                correctUIIndex = q.correct + 1;
+            }
+
+            setTimeout(() => {
+                if (isCorrect) {
+                    playSound('correct');
+                    selectedCard.classList.add('correct');
+                    gameState.correctCount++;
+                    gameState.combo++;
+                    
+                    // Gamification Calculation
+                    let baseXP = 100;
+                    let comboMulti = 1.0 + (gameState.combo * 0.1);
+                    let diffMulti = gameState.difficulty === 'hard' ? 2 : (gameState.difficulty === 'medium' ? 1.5 : 1);
+                    let gainedXP = Math.floor(baseXP * comboMulti * diffMulti);
+                    gameState.xp += gainedXP;
+                    
+                    // Level calculation (every 500 XP = 1 level)
+                    let newLevel = Math.floor(gameState.xp / 500) + 1;
+                    if (newLevel > gameState.level) {
+                        gameState.level = newLevel;
+                        setTimeout(() => playSound('levelUp'), 500);
+                    }
+
+                } else {
+                    playSound('wrong');
+                    selectedCard.classList.add('wrong');
+                    document.getElementById(`choice-${correctUIIndex}`).classList.add('correct'); // Show correct answer
+                    gameState.wrongCount++;
+                    gameState.combo = 0;
+                }
+                
+                updateHUD();
+                
+                // Move to next question after delay
+                setTimeout(nextQuestion, 2000);
+
+            }, 500); // Small delay to show selected state
+        }
+
+        function handleAnswerTimeout() {
+            gameState.screen = 'CHECKING';
+            gameState.wrongCount++;
+            gameState.combo = 0;
+            updateHUD();
+            
+            // Highlight correct answer
+            const q = gameState.questions[gameState.currentQuestionIdx];
+            if (gameState.difficulty !== 'easy') {
+                document.getElementById(`choice-${q.correct + 1}`).classList.add('correct');
+            }
+            
+            setTimeout(nextQuestion, 2000);
+        }
+
+        function nextQuestion() {
+            gameState.currentQuestionIdx++;
+            if (gameState.currentQuestionIdx >= gameState.questions.length) {
+                endGame();
+            } else {
+                gameState.screen = 'PLAYING';
+                loadQuestion();
+            }
+        }
+
+        function endGame() {
+            gameState.screen = 'SUMMARY';
+            clearInterval(gameState.gameInterval);
+            
+            // Populate Summary
+            document.getElementById('sum-xp').innerText = gameState.xp;
+            let acc = Math.round((gameState.correctCount / gameState.questions.length) * 100);
+            document.getElementById('sum-accuracy').innerText = `${acc}%`;
+            document.getElementById('sum-correct').innerText = gameState.correctCount;
+            document.getElementById('sum-wrong').innerText = gameState.wrongCount;
+            
+            const m = Math.floor(gameState.totalTimePlayed / 60).toString().padStart(2, '0');
+            const s = (gameState.totalTimePlayed % 60).toString().padStart(2, '0');
+            document.getElementById('sum-time').innerText = `${m}:${s}`;
+            document.getElementById('sum-level').innerText = `Level ${gameState.level}`;
+
+            let msg = "พยายามต่อไปนะ!";
+            if (acc === 100) msg = "อัจฉริยะ! คุณทำได้สมบูรณ์แบบ!";
+            else if (acc >= 80) msg = "ยอดเยี่ยมมาก! ความรู้แน่นปึ้ก!";
+            else if (acc >= 50) msg = "เก่งมาก! พัฒนาได้อีกนิด!";
+            document.getElementById('encouragement-msg').innerText = msg;
+
+            // Badges logic
+            let badgesHTML = '';
+            if (acc === 100) badgesHTML += `<div class="text-center"><i class="fas fa-crown text-4xl text-yellow-500 mb-1"></i><div class="text-xs font-bold">Perfect</div></div>`;
+            if (gameState.totalTimePlayed < 60) badgesHTML += `<div class="text-center"><i class="fas fa-bolt text-4xl text-blue-500 mb-1"></i><div class="text-xs font-bold">Speedster</div></div>`;
+            if (gameState.combo >= 5) badgesHTML += `<div class="text-center"><i class="fas fa-fire text-4xl text-red-500 mb-1"></i><div class="text-xs font-bold">On Fire</div></div>`;
+            
+            if (badgesHTML === '') badgesHTML = '<div class="text-gray-500 text-sm">ยังไม่มีเหรียญรางวัลในรอบนี้</div>';
+            document.getElementById('badges-container').innerHTML = badgesHTML;
+
+            switchScreen('screen-summary');
+        }
+
+        // --- Team Consult (Pause) Logic ---
+        let pauseInterval;
+        document.getElementById('btn-pause').addEventListener('click', () => {
+            if (gameState.screen !== 'PLAYING') return;
+            gameState.screen = 'PAUSED';
+            switchScreen('screen-pause');
+            
+            let pTime = 20;
+            document.getElementById('pause-timer').innerText = pTime;
+            playSound('tick');
+
+            pauseInterval = setInterval(() => {
+                pTime--;
+                document.getElementById('pause-timer').innerText = pTime;
+                if (pTime <= 3 && pTime > 0) playSound('tick');
+                
+                if (pTime <= 0) {
+                    resumeGame();
+                }
+            }, 1000);
+        });
+
+        document.getElementById('btn-resume').addEventListener('click', resumeGame);
+
+        function resumeGame() {
+            clearInterval(pauseInterval);
+            gameState.screen = 'PLAYING';
+            switchScreen('screen-game');
+        }
+
+        // --- MediaPipe Hand Tracking Setup ---
+        
+        document.getElementById('btn-init-camera').addEventListener('click', async () => {
+            const btn = document.getElementById('btn-init-camera');
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i> กำลังเปิดกล้อง...';
+            btn.disabled = true;
+
+            try {
+                // Initialize MediaPipe Hands
+                const hands = new Hands({locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+                }});
+                
+                hands.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.7,
+                    minTrackingConfidence: 0.7
+                });
+                
+                hands.onResults(onResults);
+
+                // Start Camera
+                const camera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        await hands.send({image: videoElement});
+                    },
+                    width: 1280,
+                    height: 720
+                });
+                
+                await camera.start();
+                isCameraInitialized = true;
+                
+                btn.classList.add('hidden');
+                document.getElementById('start-instruction').classList.remove('hidden');
+
+            } catch (err) {
+                alert("ไม่สามารถเปิดกล้องได้ กรุณาอนุญาตการใช้งานกล้อง: " + err.message);
+                btn.innerHTML = '<i class="fas fa-camera mr-2"></i> ลองใหม่อีกครั้ง';
+                btn.disabled = false;
+            }
+        });
+
+        function resizeCanvas() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Finger counting logic
+        function getGesture(landmarks) {
+            // Landmarks indices: 
+            // Thumb: 1, 2, 3, 4 (Tip)
+            // Index: 5, 6, 7, 8 (Tip)
+            // Middle: 9, 10, 11, 12 (Tip)
+            // Ring: 13, 14, 15, 16 (Tip)
+            // Pinky: 17, 18, 19, 20 (Tip)
+
+            let fingersUp = 0;
+            // For Index, Middle, Ring, Pinky: Check if tip y is less than pip y (hand is upright)
+            if (landmarks[8].y < landmarks[6].y) fingersUp++;
+            if (landmarks[12].y < landmarks[10].y) fingersUp++;
+            if (landmarks[16].y < landmarks[14].y) fingersUp++;
+            if (landmarks[20].y < landmarks[18].y) fingersUp++;
+
+            // Thumb is trickier, depends on facing direction, simplifying to base on x relative to other nodes or just rely on 4 fingers.
+            // Let's use 4 fingers for 1-4 choices, and all closed = fist
+            
+            if (fingersUp === 0) return 0; // Fist
+            if (fingersUp >= 1 && fingersUp <= 4) return fingersUp; // 1, 2, 3, 4 fingers
+            
+            return -1; // Unknown or 5 fingers (ignore)
+        }
+
+        function onResults(results) {
+            // Draw camera and skeleton
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            // Draw image is handled by CSS video background, we just draw UI overlay here if needed.
+            
+            let handInSafeZone = false;
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // Draw hand landmarks (optional, for debugging/feedback)
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#ffffff', lineWidth: 3});
+                drawLandmarks(canvasCtx, landmarks, {color: '#FF6B9E', lineWidth: 1, radius: 4});
+
+                // Check Safe Zone (Bottom 30% of screen)
+                // Y goes from 0 (top) to 1 (bottom)
+                // Use wrist (0) or index mcp (5) to check position
+                if (landmarks[0].y > 0.7) {
+                    handInSafeZone = true;
+                    document.getElementById('safe-zone').classList.add('active');
+                } else {
+                    document.getElementById('safe-zone').classList.remove('active');
+                }
+
+                if (!handInSafeZone) {
+                    const detectedGesture = getGesture(landmarks);
+                    
+                    if (detectedGesture !== -1) {
+                        if (detectedGesture === currentGesture) {
+                            // Holding gesture
+                            let now = Date.now();
+                            gestureHoldTime += (now - lastFrameTime);
+                            
+                            // Visual feedback
+                            let progress = Math.min(gestureHoldTime / GESTURE_REQUIRED_TIME, 1);
+                            
+                            // Map normalized coordinates to screen coordinates
+                            // Note: CSS transform scaleX(-1) mirrors canvas, so X needs adjusting for UI overlay
+                            let screenX = (1 - landmarks[9].x) * window.innerWidth; 
+                            let screenY = landmarks[9].y * window.innerHeight;
+                            
+                            gestureLoader.style.display = 'block';
+                            gestureLoader.style.left = `${screenX - 30}px`;
+                            gestureLoader.style.top = `${screenY - 30}px`;
+                            gestureLoader.style.borderColor = `rgba(255, 193, 7, ${progress})`;
+
+                            if (gestureHoldTime >= GESTURE_REQUIRED_TIME) {
+                                // Trigger Action
+                                gestureLoader.style.display = 'none';
+                                executeGestureAction(detectedGesture);
+                                currentGesture = -1; // Reset to prevent rapid re-triggering
+                                gestureHoldTime = 0;
+                            }
+                        } else {
+                            // New gesture detected
+                            currentGesture = detectedGesture;
+                            gestureHoldTime = 0;
+                            gestureLoader.style.display = 'none';
+                        }
+                    } else {
+                        currentGesture = -1;
+                        gestureHoldTime = 0;
+                        gestureLoader.style.display = 'none';
+                    }
+                } else {
+                    // In safe zone, reset timers
+                    currentGesture = -1;
+                    gestureHoldTime = 0;
+                    gestureLoader.style.display = 'none';
+                }
+            } else {
+                currentGesture = -1;
+                gestureHoldTime = 0;
+                gestureLoader.style.display = 'none';
+                document.getElementById('safe-zone').classList.remove('active');
+            }
+            
+            lastFrameTime = Date.now();
+            canvasCtx.restore();
+        }
+
+        function executeGestureAction(gesture) {
+            if (gameState.screen === 'START' && gesture === 0) {
+                // Fist to start
+                playSound('tick');
+                initGame();
+            } else if (gameState.screen === 'PLAYING' && gesture >= 1 && gesture <= 4) {
+                // Number to answer
+                handleAnswer(gesture);
+            }
+        }
+
+        // --- Download Summary Logic ---
+        document.getElementById('btn-download').addEventListener('click', () => {
+            const sumCard = document.getElementById('summary-card');
+            const btn = document.getElementById('btn-download');
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i> กำลังบันทึก...';
+            
+            html2canvas(sumCard, { backgroundColor: '#f3f4f6' }).then(canvas => {
+                const link = document.createElement('a');
+                link.download = `สรุปผล_${GAME_CONFIG.title}.png`;
+                link.href = canvas.toDataURL();
+                link.click();
+                btn.innerHTML = '<i class="fas fa-download mr-2"></i> ดาวน์โหลดสรุปผล';
+            });
+        });
+
+    </script>
+</body>
+</html>
